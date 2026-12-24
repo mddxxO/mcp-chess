@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+current-game.json
+current-game.json.tmp
+admin-config.json
+admin-config.json.tmp

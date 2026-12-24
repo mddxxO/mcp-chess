@@ -1,0 +1,29 @@
+{
+  "name": "mcp-chess",
+  "version": "1.0.0",
+  "description": "Interactive MCP Chess Server & MCP App UI for playing chess against an AI",
+  "type": "module",
+  "main": "dist/server/index.js",
+  "bin": {
+    "mcp-chess": "dist/server/index.js"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:server": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
+    "start": "node dist/server/index.js",
+    "web": "node dist/server/web.js",
+    "test": "node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "chess.js": "^1.0.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}
