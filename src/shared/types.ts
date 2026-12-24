@@ -2,6 +2,71 @@ export type Color = "w" | "b";
 export type PieceType = "p" | "n" | "b" | "r" | "q" | "k";
 export type HumanColorSetting = "white" | "black" | "random";
 
+export type BanterLevel = "off" | "friendly" | "sarcastic" | "roast";
+export type BanterAuthor = "ai" | "admin" | "human" | "system";
+
+export type AiProviderType = "mcp" | "local" | "openai_compatible" | "anthropic";
+export type LocalDifficulty = "easy" | "medium" | "hard";
+
+export type ViewMode = "player" | "watch" | "admin";
+
+export interface BanterEntry {
+  id: string;
+  author: BanterAuthor;
+  senderName: string;
+  text: string;
+  movePly?: number;
+  tag?: string;
+  timestamp: string;
+}
+
+export interface AdminConfig {
+  provider: AiProviderType;
+  aiDisplayName: string;
+  localDifficulty: LocalDifficulty;
+  openaiBaseUrl: string;
+  openaiModel: string;
+  openaiApiKey: string;
+  anthropicBaseUrl: string;
+  anthropicModel: string;
+  anthropicApiKey: string;
+  systemPrompt: string;
+  temperature: number;
+  autoReply: boolean;
+  banterEnabled: boolean;
+  banterLevel: BanterLevel;
+  banterOnHumanMoves: boolean;
+}
+
+export interface PublicAdminConfig {
+  provider: AiProviderType;
+  aiDisplayName: string;
+  localDifficulty: LocalDifficulty;
+  openaiBaseUrl: string;
+  openaiModel: string;
+  hasOpenaiKey: boolean;
+  openaiApiKeyMasked: string;
+  anthropicBaseUrl: string;
+  anthropicModel: string;
+  hasAnthropicKey: boolean;
+  anthropicApiKeyMasked: string;
+  systemPrompt: string;
+  temperature: number;
+  autoReply: boolean;
+  banterEnabled: boolean;
+  banterLevel: BanterLevel;
+  banterOnHumanMoves: boolean;
+}
+
+export interface AiRunnerStatus {
+  thinking: boolean;
+  provider: AiProviderType;
+  aiDisplayName: string;
+  lastMoveAt: string | null;
+  lastLatencyMs: number | null;
+  lastError: string | null;
+}
+
 export type GameStatus =
   | "active"
   | "checkmate"
@@ -64,6 +129,7 @@ export interface GameStateSnapshot {
   turn: Color;
   humanColor: Color;
   aiColor: Color;
+  aiName?: string;
   status: GameStatus;
   winner: Color | null;
   statusText: string;
@@ -74,6 +140,7 @@ export interface GameStateSnapshot {
   captured: CapturedPieces;
   legalMoves: LegalMoveSummary[];
   drawOfferBy: "human" | "ai" | null;
+  banter: BanterEntry[];
   board: Array<Array<BoardSquarePiece | null>>;
   ascii: string;
 }
@@ -89,6 +156,7 @@ export interface PersistedGameFile {
   resignedBy: "human" | "ai" | null;
   drawAgreed: boolean;
   drawOfferBy: "human" | "ai" | null;
+  banter?: BanterEntry[];
   moves: Array<{
     san: string;
     uci: string;

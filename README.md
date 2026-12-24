@@ -44,13 +44,24 @@ npm test
 Для UI (`visibility: ["app"]`):
 - `app_get_state`, `app_make_move`, `app_new_game`, `app_undo_move`, `app_offer_draw`, `app_decline_draw`, `app_resign`.
 
-## Запуск веб-интерфейса в браузере
+## Запуск веб-интерфейса, комнаты наблюдателя и админки
 
 ```bash
 npm run web
 ```
 
-Откройте `http://127.0.0.1:3456` — веб-морда использует тот же файл состояния `current-game.json`, что и MCP-сервер (по умолчанию `/home/mddxxo/.gemini/antigravity/plugin_data/mcp-chess/current-game.json`, можно переопределить через `--data_dir=...` и `--port=...`).
+Доступные страницы (все используют общий файл состояния `current-game.json` и `admin-config.json`):
+- `http://127.0.0.1:3456/` — **Играть** (доска игрока, пузырь с подколом ИИ и чат).
+- `http://127.0.0.1:3456/watch` — **Комната наблюдателя** (read-only трансляция, баланс материала, лента подколов, история ходов, PGN/FEN).
+- `http://127.0.0.1:3456/admin` — **Админка** (подключение другого ИИ, уровень подколов, ручные комментарии/подколы от лица ИИ или Админа, управление партией).
+
+### Подключаемые провайдеры ИИ в админке
+- **MCP Агент** — внешний ИИ через MCP (`make_move`, `send_banter`).
+- **Локальный бот** — встроенный движок (`easy` / `medium` / `hard` с alpha-beta minimax).
+- **OpenAI-совместимый API** — OpenAI, Ollama, LM Studio, OpenRouter и любые `/chat/completions` эндпоинты.
+- **Anthropic Claude API** — прямое подключение к `/v1/messages`.
+
+API-ключи хранятся только на сервере в `admin-config.json` (в UI отображаются в замаскированном виде).
 
 ## Подключение к любому MCP-клиенту
 

@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { z } from "zod";
 import { GameStore, formatSnapshotForModel } from "./game-store.js";
+import { AdminConfigStore } from "./admin-store.js";
+import { buildAutoBanterForAiMove } from "./ai-engine.js";
 import type { GameStateSnapshot, PieceType } from "../shared/types.js";
 
 const APP_URI = "ui://chess/app.html";
@@ -97,6 +99,7 @@ const promotionSchema = z.enum(["q", "r", "b", "n"]).optional();
 async function main() {
   const { dataDir, appHtmlPath } = parseArgs(process.argv.slice(2));
   const store = new GameStore(dataDir);
+  const adminStore = new AdminConfigStore(dataDir);
 
   const server = new McpServer(
     {
@@ -219,6 +222,10 @@ async function main() {
         from: z.string().optional().describe("Origin square (e.g. 'e2'), if not using 'move'."),
         to: z.string().optional().describe("Destination square (e.g. 'e4'), if not using 'move'."),
         promotion: promotionSchema.describe("Promotion piece if promoting: 'q', 'r', 'b', or 'n'."),
+        comment: z
+          .string()
+          .optional()
+          .describe("Optional short witty banter / taunt message to show on the board with the move."),
         onBehalfOfHuman: z
           .boolean()
           .optional()
@@ -226,10 +233,16 @@ async function main() {
       },
       _meta: INLINE_UI_META,
     },
-    async ({ move, from, to, promotion, onBehalfOfHuman }) => {
+    async ({ move, from, to, promotion, comment, onBehalfOfHuman }) => {
       try {
+        const before = store.getSnapshot();
         const actor = onBehalfOfHuman ? "human" : "ai";
-        const { snapshot, playedSan, playedUci } = store.makeMove({
+        const materialBeforeForAi =
+          before.aiColor === "w"
+            ? before.captured.materialAdvantage
+            : -before.captured.materialAdvantage;
+
+        let { snapshot, playedSan, playedUci } = store.makeMove({
           move,
           from,
           to,
@@ -237,8 +250,67 @@ async function main() {
           actor,
           enforceTurn: true,
         });
+
+        const adminCfg = adminStore.getInternalConfig();
+        if (actor === "ai") {
+          const customComment = comment?.trim();
+          const lastMoveRecord = snapshot.history[snapshot.history.length - 1];
+          const banterText =
+            customComment ||
+            buildAutoBanterForAiMove(
+              snapshot,
+              playedSan,
+              lastMoveRecord?.captured,
+              lastMoveRecord?.promotion,
+              materialBeforeForAi,
+              adminCfg,
+            );
+          if (banterText) {
+            snapshot = store.addBanter({
+              author: "ai",
+              senderName: adminCfg.aiDisplayName || "MCP ИИ",
+              text: banterText,
+              movePly: snapshot.history.length,
+              tag: customComment ? "mcp" : "auto",
+            }).snapshot;
+          }
+        } else if (comment?.trim()) {
+          snapshot = store.addBanter({
+            author: "human",
+            senderName: "Игрок",
+            text: comment.trim(),
+            movePly: snapshot.history.length,
+          }).snapshot;
+        }
+
         const label = actor === "ai" ? "AI" : "Human";
         return buildToolResponse(snapshot, `${label} played ${playedSan} (${playedUci}).`);
+      } catch (err) {
+        return buildErrorResponse(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "send_banter",
+    {
+      title: "Send Chess Banter",
+      description:
+        "Post a short witty taunt, joke, or commentary message from the AI into the live chess chat / spectator room.",
+      inputSchema: {
+        text: z.string().min(1).max(300).describe("Short witty taunt or commentary in Russian or English."),
+      },
+    },
+    async ({ text }) => {
+      try {
+        const adminCfg = adminStore.getInternalConfig();
+        const { snapshot, entry } = store.addBanter({
+          author: "ai",
+          senderName: adminCfg.aiDisplayName || "MCP ИИ",
+          text,
+          tag: "mcp",
+        });
+        return buildToolResponse(snapshot, `Banter posted: "${entry.text}"`);
       } catch (err) {
         return buildErrorResponse(err);
       }
@@ -554,6 +626,34 @@ async function main() {
         const snapshot = store.declineDraw();
         return {
           content: [{ type: "text" as const, text: snapshot.statusText }],
+          structuredContent: toStructured(snapshot),
+        };
+      } catch (err) {
+        return buildErrorResponse(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "app_send_comment",
+    {
+      title: "App Send Comment",
+      description: "Human sends a chat message from the interactive chessboard UI.",
+      inputSchema: {
+        text: z.string().min(1).max(300),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async ({ text }) => {
+      try {
+        const { snapshot } = store.addBanter({
+          author: "human",
+          senderName: "Игрок",
+          text,
+        });
+        return {
+          content: [{ type: "text" as const, text: "Sent" }],
           structuredContent: toStructured(snapshot),
         };
       } catch (err) {

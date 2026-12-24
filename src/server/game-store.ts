@@ -3,6 +3,8 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import type {
+  BanterAuthor,
+  BanterEntry,
   BoardSquarePiece,
   CapturedPieces,
   Color,
@@ -88,6 +90,7 @@ export class GameStore {
       resignedBy: null,
       drawAgreed: false,
       drawOfferBy: null,
+      banter: [],
       moves: [],
     };
   }
@@ -388,6 +391,7 @@ export class GameStore {
       captured: this.computeCaptured(chess),
       legalMoves,
       drawOfferBy: this.data.drawOfferBy,
+      banter: Array.isArray(this.data.banter) ? this.data.banter.slice(-120) : [],
       board,
       ascii: chess.ascii(),
     };
@@ -570,6 +574,56 @@ export class GameStore {
     this.persist(next);
     return this.getSnapshot();
   }
+
+  public addBanter(params: {
+    author: BanterAuthor;
+    senderName?: string;
+    text: string;
+    movePly?: number;
+    tag?: string;
+  }): { snapshot: GameStateSnapshot; entry: BanterEntry } {
+    this.reloadFromDisk();
+    const cleanText = params.text.trim().slice(0, 400);
+    if (!cleanText) {
+      throw new Error("Banter text cannot be empty.");
+    }
+    const defaultName: Record<BanterAuthor, string> = {
+      ai: "ИИ",
+      admin: "Админ",
+      human: "Игрок",
+      system: "Система",
+    };
+    const entry: BanterEntry = {
+      id: randomUUID().slice(0, 8),
+      author: params.author,
+      senderName: params.senderName?.trim() || defaultName[params.author],
+      text: cleanText,
+      movePly: params.movePly ?? this.data.moves.length,
+      tag: params.tag,
+      timestamp: new Date().toISOString(),
+    };
+    const existing = Array.isArray(this.data.banter) ? this.data.banter : [];
+    const next: PersistedGameFile = {
+      ...this.data,
+      version: this.data.version + 1,
+      updatedAt: new Date().toISOString(),
+      banter: [...existing.slice(-119), entry],
+    };
+    this.persist(next);
+    return { snapshot: this.getSnapshot(), entry };
+  }
+
+  public clearBanter(): GameStateSnapshot {
+    this.reloadFromDisk();
+    const next: PersistedGameFile = {
+      ...this.data,
+      version: this.data.version + 1,
+      updatedAt: new Date().toISOString(),
+      banter: [],
+    };
+    this.persist(next);
+    return this.getSnapshot();
+  }
 }
 
 export function formatSnapshotForModel(snapshot: GameStateSnapshot): string {
@@ -609,6 +663,13 @@ export function formatSnapshotForModel(snapshot: GameStateSnapshot): string {
       }
     }
     lines.push("", `Moves: ${pairs.join(" ")}`);
+  }
+
+  if (snapshot.banter.length > 0) {
+    lines.push("", "Recent chat / banter:");
+    for (const b of snapshot.banter.slice(-5)) {
+      lines.push(`  [${b.senderName}]: ${b.text}`);
+    }
   }
 
   if (snapshot.status === "active") {
