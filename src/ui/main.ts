@@ -4,6 +4,7 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 import type {
+  AdminAuthStatus,
   AiProviderType,
   AiRunnerStatus,
   BanterAuthor,
@@ -39,10 +40,16 @@ interface PendingPromotion {
   color: Color;
 }
 
+type AdminTab = "board" | "ai" | "chat" | "game" | "security";
+
 interface UiState {
   snapshot: GameStateSnapshot | null;
   runner: AiRunnerStatus | null;
   adminConfig: PublicAdminConfig | null;
+  adminAuth: AdminAuthStatus | null;
+  authError: string | null;
+  authBusy: boolean;
+  adminTab: AdminTab;
   adminDraft: {
     provider: AiProviderType;
     aiDisplayName: string;
@@ -84,6 +91,10 @@ const state: UiState = {
   snapshot: null,
   runner: null,
   adminConfig: null,
+  adminAuth: null,
+  authError: null,
+  authBusy: false,
+  adminTab: "board",
   adminDraft: null,
   selectedSquare: null,
   flipped: false,
@@ -232,10 +243,27 @@ function getSquarePiece(square: string): { color: Color; type: PieceType } | nul
 async function apiJson<T>(path: string, method: "GET" | "POST" = "POST", body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
+    credentials: "same-origin",
     headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  const payload = (await res.json()) as { isError?: boolean; error?: string } & T;
+  const payload = (await res.json()) as {
+    isError?: boolean;
+    error?: string;
+    authRequired?: boolean;
+    passwordConfigured?: boolean;
+  } & T;
+  if (res.status === 401 && payload.authRequired && viewMode === "admin") {
+    state.adminAuth = {
+      passwordConfigured: payload.passwordConfigured ?? true,
+      authenticated: false,
+    };
+    state.adminDraft = null;
+    adminMounted = false;
+    state.authError = payload.error ?? "Требуется вход администратора.";
+    renderCurrentView();
+    throw new Error(state.authError);
+  }
   if (!res.ok || payload.isError) {
     throw new Error(payload.error ?? `HTTP ${res.status}`);
   }
@@ -686,6 +714,49 @@ function renderTopbar(): string {
     ? `${r.aiDisplayName} думает…`
     : r?.aiDisplayName || state.snapshot?.aiName || "MCP ИИ";
 
+  if (viewMode === "watch") {
+    return `
+      <div class="topbar" id="topbar">
+        <div class="topbar-brand">
+          <span>👁 Наблюдатель</span>
+          <span class="mode-badge watch">только чтение</span>
+          <span class="ai-pill" title="${esc(providerShortLabel(r?.provider))}">
+            <span class="status-dot ${dotCls}"></span>
+            <span>${esc(pillText)}</span>
+          </span>
+        </div>
+        <nav class="topbar-nav">
+          <a href="/" class="nav-link">Играть</a>
+          <a href="/watch" class="nav-link active watch-active">Эфир</a>
+        </nav>
+      </div>
+    `;
+  }
+
+  if (viewMode === "admin") {
+    const logoutBtn = state.adminAuth?.authenticated
+      ? `<button class="nav-link subtle" id="adm-logout-btn" type="button" title="Выйти">Выйти</button>`
+      : "";
+    return `
+      <div class="topbar" id="topbar">
+        <div class="topbar-brand">
+          <span>🛡 Админка</span>
+          <span class="mode-badge admin">защищено</span>
+          <span class="ai-pill" title="${esc(providerShortLabel(r?.provider))}">
+            <span class="status-dot ${dotCls}"></span>
+            <span>${esc(pillText)}</span>
+          </span>
+        </div>
+        <nav class="topbar-nav">
+          <a href="/" class="nav-link">Играть</a>
+          <a href="/watch" class="nav-link">Наблюдатель</a>
+          <a href="/admin" class="nav-link active admin-active">Админ</a>
+          ${logoutBtn}
+        </nav>
+      </div>
+    `;
+  }
+
   return `
     <div class="topbar" id="topbar">
       <div class="topbar-brand">
@@ -696,9 +767,9 @@ function renderTopbar(): string {
         </span>
       </div>
       <nav class="topbar-nav">
-        <a href="/" class="nav-link ${viewMode === "player" ? "active" : ""}">Играть</a>
-        <a href="/watch" class="nav-link ${viewMode === "watch" ? "active" : ""}">Наблюдатель</a>
-        <a href="/admin" class="nav-link ${viewMode === "admin" ? "active" : ""}">Админка</a>
+        <a href="/" class="nav-link active">Играть</a>
+        <a href="/watch" class="nav-link">Наблюдатель</a>
+        <a href="/admin" class="nav-link subtle" title="Вход администратора">🔒</a>
       </nav>
     </div>
   `;
@@ -1086,7 +1157,7 @@ function renderPlayerView() {
         <div class="card">
           <div class="section-header">
             <span class="section-title">Чат и подколы (${s.banter.length})</span>
-            ${isWebMode ? `<a href="/admin" class="nav-link" style="padding:2px 6px;font-size:11px;">Настроить ИИ →</a>` : ""}
+            ${isWebMode ? `<a href="/watch" class="nav-link" style="padding:2px 6px;font-size:11px;">Эфир →</a>` : ""}
           </div>
           <div class="banter-feed" id="banter-feed">
             ${renderBanterMessages(s.banter)}
@@ -1280,12 +1351,108 @@ function renderWatchView() {
  * Admin Room uses persistent form DOM so polling updates live board/banter/status
  * WITHOUT losing focus or erasing typed API keys/prompts!
  */
+function renderAdminAuthGate() {
+  const configured = state.adminAuth?.passwordConfigured ?? true;
+  root.innerHTML = `
+    ${renderTopbar()}
+    <div class="auth-wrap">
+      <form class="auth-card" id="admin-auth-form">
+        <div class="auth-icon">${configured ? "🔐" : "🛡"}</div>
+        <div class="auth-title">${configured ? "Вход в админку" : "Создайте пароль админа"}</div>
+        <div class="auth-sub">${
+          configured
+            ? "Введите пароль администратора, чтобы управлять ИИ, подколами и партией."
+            : "Первый запуск: задайте пароль (минимум 4 символа), чтобы защитить панель администратора."
+        }</div>
+        ${state.authError ? `<div class="error-toast">${esc(state.authError)}</div>` : ""}
+        <div class="field-group">
+          <label class="field-label" for="auth-password">Пароль</label>
+          <input id="auth-password" class="text-input" type="password" autocomplete="${configured ? "current-password" : "new-password"}" placeholder="Минимум 4 символа" required />
+        </div>
+        ${
+          configured
+            ? ""
+            : `<div class="field-group">
+                <label class="field-label" for="auth-password-confirm">Повторите пароль</label>
+                <input id="auth-password-confirm" class="text-input" type="password" autocomplete="new-password" placeholder="Повторите пароль" required />
+              </div>`
+        }
+        <button class="btn btn-primary" type="submit" ${state.authBusy ? "disabled" : ""}>
+          ${state.authBusy ? "Проверка…" : configured ? "Войти" : "Сохранить и войти"}
+        </button>
+        <div class="auth-links">
+          <a href="/" class="nav-link">← К игре</a>
+          <a href="/watch" class="nav-link">👁 Наблюдатель</a>
+        </div>
+      </form>
+    </div>
+  `;
+
+  root.querySelector("#admin-auth-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pwd = root.querySelector<HTMLInputElement>("#auth-password")?.value ?? "";
+    const confirmEl = root.querySelector<HTMLInputElement>("#auth-password-confirm");
+    if (!configured && confirmEl && pwd !== confirmEl.value) {
+      state.authError = "Пароли не совпадают.";
+      renderAdminAuthGate();
+      return;
+    }
+    state.authBusy = true;
+    state.authError = null;
+    try {
+      const endpoint = configured ? "/api/admin/login" : "/api/admin/setup";
+      await apiJson<{ ok: boolean; auth: AdminAuthStatus }>(endpoint, "POST", { password: pwd });
+      state.adminAuth = { passwordConfigured: true, authenticated: true };
+      state.adminDraft = null;
+      adminMounted = false;
+      await pollState();
+    } catch (err) {
+      state.authError = err instanceof Error ? err.message : String(err);
+    } finally {
+      state.authBusy = false;
+      renderCurrentView();
+    }
+  });
+}
+
+async function handleAdminLogout() {
+  try {
+    await apiJson("/api/admin/logout", "POST", {});
+  } catch {
+    // ignore
+  }
+  state.adminAuth = {
+    passwordConfigured: state.adminAuth?.passwordConfigured ?? true,
+    authenticated: false,
+  };
+  state.adminDraft = null;
+  state.authError = null;
+  adminMounted = false;
+  renderCurrentView();
+}
+
+function updateAdminMobileTabs() {
+  root.querySelectorAll<HTMLElement>("#admin-mobile-tabs .tab-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === state.adminTab);
+  });
+  root.querySelectorAll<HTMLElement>(".mobile-section[data-section]").forEach((sec) => {
+    sec.classList.toggle("mobile-active", sec.dataset.section === state.adminTab);
+  });
+}
+
 function mountAdminShell() {
   adminMounted = true;
   root.innerHTML = `
     <div id="admin-topbar"></div>
-    <div class="layout admin-layout">
-      <div class="board-column">
+    <div class="mobile-tabs" id="admin-mobile-tabs">
+      <button class="tab-btn admin-tab" data-tab="board" type="button">Доска</button>
+      <button class="tab-btn admin-tab" data-tab="ai" type="button">ИИ</button>
+      <button class="tab-btn admin-tab" data-tab="chat" type="button">Чат</button>
+      <button class="tab-btn admin-tab" data-tab="game" type="button">Партия</button>
+      <button class="tab-btn admin-tab" data-tab="security" type="button">Пароль</button>
+    </div>
+    <div class="layout admin-layout has-mobile-tab">
+      <div class="board-column mobile-section" data-section="board">
         <div id="admin-top-bar"></div>
         <div class="board-wrapper">
           <div class="board" id="admin-board"></div>
@@ -1297,7 +1464,7 @@ function mountAdminShell() {
       <div class="side-panel">
         <div id="admin-toast"></div>
 
-        <div class="card" id="admin-ai-card">
+        <div class="card mobile-section" data-section="ai" id="admin-ai-card">
           <div class="section-header">
             <span class="section-title">🤖 Подключение ИИ-соперника</span>
             <span class="section-title" id="admin-runner-badge"></span>
@@ -1427,7 +1594,7 @@ function mountAdminShell() {
           </div>
         </div>
 
-        <div class="card">
+        <div class="card mobile-section" data-section="chat">
           <div class="section-header">
             <span class="section-title">💬 Комментарии и ручные подколы</span>
             <button class="btn btn-sm" id="adm-clear-banter" type="button">Очистить</button>
@@ -1443,7 +1610,7 @@ function mountAdminShell() {
           </form>
         </div>
 
-        <div class="card">
+        <div class="card mobile-section" data-section="game">
           <div class="section-header">
             <span class="section-title">🎮 Управление партией</span>
             <span class="section-title" id="adm-game-id"></span>
@@ -1469,9 +1636,59 @@ function mountAdminShell() {
             <button class="btn" id="btn-copy-fen" type="button">Копировать FEN</button>
           </div>
         </div>
+
+        <div class="card mobile-section" data-section="security">
+          <div class="section-header">
+            <span class="section-title">🔐 Безопасность и пароль</span>
+            <button class="btn btn-sm btn-danger" id="adm-logout-card" type="button">Выйти</button>
+          </div>
+          <form class="form-stack" id="adm-password-form">
+            <div class="field-row">
+              <div class="field-group">
+                <label class="field-label" for="adm-pwd-current">Текущий пароль</label>
+                <input id="adm-pwd-current" class="text-input" type="password" autocomplete="current-password" required />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="adm-pwd-new">Новый пароль</label>
+                <input id="adm-pwd-new" class="text-input" type="password" autocomplete="new-password" placeholder="Мин. 4 символа" required />
+              </div>
+            </div>
+            <button class="btn btn-primary" type="submit">Сменить пароль</button>
+          </form>
+        </div>
       </div>
     </div>
   `;
+
+  root.querySelectorAll<HTMLElement>("#admin-mobile-tabs .tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.tab as AdminTab | undefined;
+      if (tab) {
+        state.adminTab = tab;
+        updateAdminMobileTabs();
+      }
+    });
+  });
+
+  root.querySelector("#adm-logout-card")?.addEventListener("click", () => void handleAdminLogout());
+  root.querySelector("#adm-password-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const curEl = root.querySelector<HTMLInputElement>("#adm-pwd-current");
+    const newEl = root.querySelector<HTMLInputElement>("#adm-pwd-new");
+    try {
+      const res = await apiJson<{ ok: boolean; message: string }>("/api/admin/password", "POST", {
+        currentPassword: curEl?.value ?? "",
+        newPassword: newEl?.value ?? "",
+      });
+      if (curEl) curEl.value = "";
+      if (newEl) newEl.value = "";
+      showInfo(res.message || "Пароль изменён.");
+    } catch (err) {
+      showError(err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  updateAdminMobileTabs();
 
   // Bind Admin Form events ONCE
   const d = () => state.adminDraft!;
@@ -1776,7 +1993,10 @@ function populateAdminInputs() {
 function updateAdminDynamicSections() {
   const s = state.snapshot;
   const topbarHost = root.querySelector("#admin-topbar");
-  if (topbarHost) topbarHost.innerHTML = renderTopbar();
+  if (topbarHost) {
+    topbarHost.innerHTML = renderTopbar();
+    topbarHost.querySelector("#adm-logout-btn")?.addEventListener("click", () => void handleAdminLogout());
+  }
 
   const toastHost = root.querySelector("#admin-toast");
   if (toastHost) {
@@ -1856,6 +2076,15 @@ function renderCurrentView() {
   if (viewMode === "watch") {
     renderWatchView();
   } else if (viewMode === "admin") {
+    if (!state.adminAuth) {
+      root.innerHTML = `${renderTopbar()}<div class="loading-state">Проверка доступа…</div>`;
+      return;
+    }
+    if (!state.adminAuth.authenticated) {
+      adminMounted = false;
+      renderAdminAuthGate();
+      return;
+    }
     if (!adminMounted) {
       mountAdminShell();
       populateAdminInputs();
@@ -1871,11 +2100,25 @@ async function pollState() {
   pollInFlight = true;
   try {
     if (viewMode === "admin" && isWebMode) {
+      if (!state.adminAuth?.authenticated) {
+        const auth = await apiJson<AdminAuthStatus>("/api/admin/auth", "GET");
+        const changed =
+          !state.adminAuth ||
+          state.adminAuth.passwordConfigured !== auth.passwordConfigured ||
+          state.adminAuth.authenticated !== auth.authenticated;
+        state.adminAuth = auth;
+        if (!auth.authenticated) {
+          if (changed) renderCurrentView();
+          return;
+        }
+      }
       const res = await apiJson<{
         snapshot: GameStateSnapshot;
         config: PublicAdminConfig;
         runner: AiRunnerStatus;
+        auth?: AdminAuthStatus;
       }>("/api/admin/state", "GET");
+      if (res.auth) state.adminAuth = res.auth;
       const prevRunnerJson = JSON.stringify(state.runner);
       state.runner = res.runner;
       if (!state.adminDraft) {

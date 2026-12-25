@@ -81,4 +81,22 @@ describe("AdminConfigStore & Banter & Local AI", () => {
     const cleared = store.clearBanter();
     assert.equal(cleared.banter.length, 0);
   });
+
+  it("hashes and verifies admin password securely without exposing hash", () => {
+    assert.equal(adminStore.hasPassword(), false);
+    assert.throws(() => adminStore.setPassword("12"), /не короче 4/i);
+
+    adminStore.setPassword("secret123");
+    assert.equal(adminStore.hasPassword(), true);
+    assert.equal(adminStore.verifyPassword("secret123"), true);
+    assert.equal(adminStore.verifyPassword("wrongpass"), false);
+
+    const pub = adminStore.getPublicConfig();
+    assert.equal(pub.hasAdminPassword, true);
+    assert.equal("adminPasswordHash" in pub, false);
+
+    // Updating AI config does not erase the admin password.
+    adminStore.updateConfig({ aiDisplayName: "Bot 2" });
+    assert.equal(adminStore.verifyPassword("secret123"), true);
+  });
 });

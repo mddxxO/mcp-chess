@@ -13,6 +13,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
     "start": "node dist/server/index.js",
     "web": "node dist/server/web.js",
+    "web:lan": "node dist/server/web.js --host=0.0.0.0 --port=3456",
     "test": "node --test dist/test/*.test.js"
   },
   "dependencies": {

@@ -56,6 +56,12 @@ export interface PublicAdminConfig {
   banterEnabled: boolean;
   banterLevel: BanterLevel;
   banterOnHumanMoves: boolean;
+  hasAdminPassword: boolean;
+}
+
+export interface AdminAuthStatus {
+  passwordConfigured: boolean;
+  authenticated: boolean;
 }
 
 export interface AiRunnerStatus {
