@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: mcp-chess
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: node dist/server/web.js --host=0.0.0.0 --port=$PORT --data_dir=/tmp/mcp-chess-data
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CHESS_DATA_DIR
+        value: /tmp/mcp-chess-data
